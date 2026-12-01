@@ -60,6 +60,7 @@
   tr.pol{color:#9aa7b5}
   tr.pol td.a{font-weight:400;color:#9aa7b5}
   .tag{display:inline-block;font-size:10px;background:#e8eef6;color:var(--navy2);border-radius:99px;padding:1px 8px;margin-left:6px;vertical-align:middle;font-weight:600}
+  .tag.pay{background:var(--gold);color:#fff}
   details summary{font-weight:700;color:var(--navy);cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
   details summary::-webkit-details-marker{display:none}
   details summary::after{content:"＋";color:var(--gold);font-size:18px}
@@ -239,7 +240,9 @@
     $('rRate').textContent = '1 ' + P.n + ' = ' + fmt(conv(1, p, q), 4) + ' ' + Q.n + (p !== 'HKD' && q !== 'HKD' && p !== q ? '（交叉計算，僅供參考）' : '');
     $('tbl').innerHTML = avail().map(x =>
       '<tr data-c="' + x.c + '" class="' + (x.c === q ? 'sel' : '') + (x.c === p ? ' pol' : '') + '"><td class="f">' + x.f + '</td><td>' + x.n +
-      (x.c === p ? '<span class="tag">保單貨幣</span>' : '') + '<div class="code">' + x.c + '</div></td><td class="a">' + money(x.c, conv(a, p, x.c)) + '</td></tr>').join('');
+      (x.c === p ? '<span class="tag">保單貨幣</span>' : '') +
+      (x.c === q && x.c !== p ? '<span class="tag pay">繳付貨幣</span>' : '') +
+      '<div class="code">' + x.c + '</div></td><td class="a">' + money(x.c, conv(a, p, x.c)) + '</td></tr>').join('');
   }
 
   function copyText(){
