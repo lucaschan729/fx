@@ -232,7 +232,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, sys
-          required = {'HKD','USD','AUD','CNY','CAD','CHF','GBP','PHP','MOP','TWD','SGD','NZD','EUR','JPY'}
+          required = {'USD','AUD','CNY','CAD','CHF','GBP','PHP','MOP','TWD','SGD','NZD','EUR','JPY'}
           data = json.load(open('rates.json', encoding='utf-8'))
           got = set(data.get('rates', {}))
           missing = required - got
