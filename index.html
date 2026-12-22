@@ -19,6 +19,11 @@
   .eyebrow{font-size:11px;letter-spacing:4px;color:var(--goldl);text-transform:uppercase;margin-bottom:6px;position:relative}
   header h1{margin:0;font-size:24px;letter-spacing:2px;font-weight:700;position:relative}
   #status{display:inline-block;margin-top:12px;font-size:12px;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.2);padding:5px 14px;border-radius:99px;position:relative}
+  #statusWrap{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+  #statusWrap #status{margin-top:0}
+  #refresh{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer;transition:background .15s}
+  #refresh:hover{background:rgba(255,255,255,.24)}
+  #refresh:disabled{opacity:.6;cursor:default}
   main{max-width:640px;margin:-42px auto 0;padding:0 14px 30px;position:relative}
   .card{background:#fff;border-radius:20px;padding:18px;margin-bottom:14px;box-shadow:0 6px 24px rgba(22,48,79,.08)}
   .warn{background:#fff4d6;border:1px solid #e6b422;color:#7a5600;border-radius:14px;padding:11px 14px;margin-bottom:14px;font-size:14px;display:none;box-shadow:0 6px 24px rgba(22,48,79,.08)}
@@ -49,7 +54,8 @@
   h2::before{content:"";width:4px;height:17px;border-radius:2px;background:var(--gold)}
   table{width:100%;border-collapse:collapse;font-size:15px}
   #tbl tr{cursor:pointer;transition:background .15s}
-  #tbl tr:active{background:#f1f5fa}
+    #tbl tr:active{background:#f1f5fa}
+    #tbl tr[tabindex="0"]:focus{outline:2px solid #16304f;outline-offset:-2px}
   #tbl td{padding:11px 6px;border-bottom:1px solid var(--line)}
   #tbl tr:last-child td{border-bottom:none}
   td.f{font-size:24px;width:44px;text-align:center}
@@ -118,13 +124,17 @@
   </style>
   </head>
   <body>
-  <header>
+    <noscript><div style="background:#fff3cd;color:#7a4a00;padding:10px 14px;text-align:center;font-size:14px">此計算器需要 JavaScript 才能計算匯率。</div></noscript>
+    <header>
     <div class="eyebrow">Premium FX Calculator</div>
     <h1>AIA 保費匯率計算器</h1>
-    <div><div id="status">載入匯率中…</div></div>
+    <div id="statusWrap">
+      <div id="status" aria-live="polite">載入匯率中…</div>
+      <button id="refresh" type="button" title="立即更新匯率" aria-label="立即更新匯率">🔄 更新</button>
+    </div>
   </header>
   <main>
-    <div class="warn" id="warn"></div>
+    <div class="warn" id="warn" aria-live="polite"></div>
     <div class="card">
       <label>保單貨幣</label>
       <select id="pol"></select>
@@ -146,7 +156,7 @@
     </div>
     <div class="card">
       <h2>各繳付貨幣應繳金額</h2>
-      <table id="tbl"></table>
+      <table id="tbl" aria-label="各繳付貨幣應繳金額表"></table>
       <div class="note" style="margin-top:8px">點選任何一行可設為繳付貨幣。</div>
     </div>
     <div class="card">
@@ -169,81 +179,158 @@
   <div id="toast"></div>
   <script>
   const CUR = [
-    {c:'HKD',n:'港元',s:'HK$',f:'🇭🇰'},
-    {c:'USD',n:'美元',s:'US$',f:'🇺🇸'},
-    {c:'CNY',n:'人民幣',s:'CN¥',f:'🇨🇳'},
-    {c:'MOP',n:'澳門幣',s:'MOP$',f:'🇲🇴'},
-    {c:'GBP',n:'英鎊',s:'£',f:'🇬🇧'},
-    {c:'EUR',n:'歐羅',s:'€',f:'🇪🇺'},
-    {c:'AUD',n:'澳元',s:'A$',f:'🇦🇺'},
-    {c:'NZD',n:'紐西蘭元',s:'NZ$',f:'🇳🇿'},
-    {c:'CAD',n:'加拿大元',s:'C$',f:'🇨🇦'},
-    {c:'SGD',n:'新加坡元',s:'S$',f:'🇸🇬'},
-    {c:'CHF',n:'瑞士法郎',s:'CHF',f:'🇨🇭'},
-    {c:'JPY',n:'日圓',s:'JP¥',f:'🇯🇵'},
-    {c:'TWD',n:'新台幣',s:'NT$',f:'🇹🇼'},
-    {c:'PHP',n:'菲律賓披索',s:'₱',f:'🇵🇭'}
-  ];
-  const BUILTIN = {date:'2026-11-18', rates:{USD:7.8505,AUD:5.2819,CNY:1.1802,CAD:5.484,CHF:9.3398,GBP:10.3468,PHP:0.1232,MOP:0.9709,TWD:0.2381,SGD:6.0866,NZD:4.3094,EUR:8.6277,JPY:0.0492}};
-  let S = {date:'', rates:{}, source:'', updated:''};
-  const $ = id => document.getElementById(id);
-  const info = c => CUR.find(x => x.c === c);
-  const avail = () => CUR.filter(x => S.rates[x.c] > 0);
-  const fmt = (n, d) => n.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
-  const money = (c, n) => info(c).s + ' ' + fmt(n, 2);
-  const conv = (a, p, q) => a * S.rates[p] / S.rates[q];
-  const hkNow = () => new Date(Date.now() + 8 * 3600e3).toISOString();
-  const hkToday = () => hkNow().slice(0, 10);
-  const amount = () => { const v = parseFloat($('amt').value.replace(/,/g, '')); return v > 0 ? v : 0; };
+      {c:'HKD',n:'港元',s:'HK$',f:'🇭🇰'},
+      {c:'USD',n:'美元',s:'US$',f:'🇺🇸'},
+      {c:'CNY',n:'人民幣',s:'CN¥',f:'🇨🇳'},
+      {c:'MOP',n:'澳門幣',s:'MOP$',f:'🇲🇴'},
+      {c:'GBP',n:'英鎊',s:'£',f:'🇬🇧'},
+      {c:'EUR',n:'歐羅',s:'€',f:'🇪🇺'},
+      {c:'AUD',n:'澳元',s:'A$',f:'🇦🇺'},
+      {c:'NZD',n:'紐西蘭元',s:'NZ$',f:'🇳🇿'},
+      {c:'CAD',n:'加拿大元',s:'C$',f:'🇨🇦'},
+      {c:'SGD',n:'新加坡元',s:'S$',f:'🇸🇬'},
+      {c:'CHF',n:'瑞士法郎',s:'CHF',f:'🇨🇭'},
+      {c:'JPY',n:'日圓',s:'JP¥',f:'🇯🇵'},
+      {c:'TWD',n:'新台幣',s:'NT$',f:'🇹🇼'},
+      {c:'PHP',n:'菲律賓披索',s:'₱',f:'🇵🇭'}
+    ];
+    const REQUIRED = CUR.slice(1).map(x => x.c);
+    const CACHE_KEY = 'fx:rates:v1';
+    let S = {date:'', rates:{}, source:'', updated:''};
+    let manual = null;
+    const $ = id => document.getElementById(id);
+    const info = c => CUR.find(x => x.c === c);
+    const avail = () => CUR.filter(x => S.rates[x.c] > 0);
+    const fmt = (n, d) => n.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
+    const money = (c, n) => info(c).s + ' ' + fmt(n, 2);
+    const conv = (a, p, q) => a * S.rates[p] / S.rates[q];
+    const hkNow = () => new Date(Date.now() + 8 * 3600e3).toISOString();
+    const hkToday = () => hkNow().slice(0, 10);
+    const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+    const weekdayLabel = d => ['日','一','二','三','四','五','六'][new Date(d + 'T00:00:00+08:00').getDay()];
+      const sourceLabel = () => S.source === '手動' ? '手動輸入匯率' : S.source === '快取' ? '快取匯率（' + S.date + '）' : S.source === '內置' ? '內置匯率（' + S.date + '）' : '友邦香港公佈匯率';
+      const amount = () => { const v = Number(($('amt').value || '').replace(/,/g, '').trim()); return Number.isFinite(v) && v > 0 ? v : 0; };
 
   function toast(t){ const e = $('toast'); e.textContent = t; e.style.opacity = 1; setTimeout(() => e.style.opacity = 0, 2200); }
 
-  function setRates(d, source){
-    S = {date:d.date, rates:Object.assign({}, d.rates, {HKD:1}), source:source, updated:d.updated || ''};
-  }
-
-  async function load(){
-    try {
-      const r = await fetch('rates.json?t=' + Date.now(), {cache:'no-store'});
-      if (!r.ok) throw new Error(r.status);
-      const j = await r.json();
-      if (!(j.rates && j.rates.USD > 7 && j.rates.USD < 9)) throw new Error('bad');
-      setRates(j, '自動更新');
-    } catch (e) {
-      setRates(BUILTIN, '內置');
+  function applyData(d, source){
+      S = {date: d.date, rates: Object.assign({}, d.rates, {HKD:1}), source: manual ? '手動' : source, updated: d.updated || ''};
+      if (manual) Object.assign(S.rates, manual);
     }
-    build();
-  }
 
-  function build(){
-    const keepP = $('pol').value || 'USD', keepQ = $('pay').value || 'HKD';
-    const opts = avail().map(x => '<option value="' + x.c + '">' + x.f + ' ' + x.n + ' ' + x.c + '（' + x.s + '）</option>').join('');
-    $('pol').innerHTML = opts; $('pay').innerHTML = opts;
-    $('pol').value = S.rates[keepP] ? keepP : 'USD';
-    $('pay').value = S.rates[keepQ] ? keepQ : 'HKD';
-    $('manual').innerHTML = CUR.filter(x => x.c !== 'HKD').map(x =>
-      '<div><label>' + x.f + ' ' + x.n + ' ' + x.c + '</label><input type="text" inputmode="decimal" data-c="' + x.c + '" value="' + (S.rates[x.c] || '') + '"></div>').join('');
-    render();
-  }
+    function validateRates(j){
+      if (!j || typeof j !== 'object') throw new Error('資料格式不正確');
+      if (!j.rates || typeof j.rates !== 'object') throw new Error('缺少匯率資料');
+      const rates = {};
+      for (const c of REQUIRED) {
+        const v = Number(j.rates[c]);
+        if (!Number.isFinite(v) || v <= 0) throw new Error('缺少有效的 ' + c + ' 匯率');
+        rates[c] = v;
+      }
+      const date = String(j.date || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('匯率日期格式不正確');
+      if (!(rates.USD > 5 && rates.USD < 12)) throw new Error('美元匯率異常');
+      return {date: date, rates: rates, updated: j.updated || ''};
+    }
+
+    async function fetchRates(){
+      const r = await fetch('rates.json?t=' + Date.now(), {cache:'no-store', headers:{'Accept':'application/json'}});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return validateRates(await r.json());
+    }
+
+    function readCache(){
+      try {
+        const raw = localStorage.getItem(CACHE_KEY);
+        if (!raw) return null;
+        return validateRates(JSON.parse(raw));
+      } catch (e) {
+        try { localStorage.removeItem(CACHE_KEY); } catch (e2) {}
+        return null;
+      }
+    }
+
+    function saveCache(d){
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(d)); } catch (e) {}
+    }
+
+    async function load(){
+      const hadManual = manual;
+      const btn = $('refresh');
+      if (btn) btn.disabled = true;
+      try {
+        const d = await fetchRates();
+        manual = null;
+        saveCache(d);
+        applyData(d, '自動更新');
+        build();
+      } catch (e) {
+        const c = readCache();
+        if (c) {
+          if (hadManual) manual = hadManual;
+          applyData(c, '快取');
+          build();
+        } else {
+          applyData({date:'', rates:{}, updated:''}, '無資料');
+          build();
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function build(){
+      const keepP = $('pol').value || 'USD', keepQ = $('pay').value || 'HKD';
+      const opts = CUR.map(x => '<option value="' + x.c + '">' + x.f + ' ' + x.n + ' ' + x.c + '（' + x.s + '）</option>').join('');
+      $('pol').innerHTML = opts; $('pay').innerHTML = opts;
+      $('pol').value = S.rates[keepP] ? keepP : 'USD';
+      $('pay').value = S.rates[keepQ] ? keepQ : 'HKD';
+      $('manual').innerHTML = CUR.filter(x => x.c !== 'HKD').map(x =>
+        '<div><label>' + x.f + ' ' + x.n + ' ' + x.c + '</label><input type="text" inputmode="decimal" data-c="' + x.c + '" value="' + (S.rates[x.c] || '') + '"></div>').join('');
+      render();
+    }
 
   function render(){
-    const p = $('pol').value, q = $('pay').value, a = amount();
-    $('status').textContent = '友邦匯率日期：' + S.date + '（' + S.source + '）' + (S.updated && S.source === '自動更新' ? '　更新於 ' + S.updated.slice(11) : '');
-    const w = $('warn'), msgs = [];
-    if (S.source === '手動') msgs.push('⚠️ 正在使用手動輸入的匯率，請核對後才發給客戶。');
-    else if (S.date !== hkToday()) msgs.push('⚠️ 匯率日期（' + S.date + '）不是今天，友邦可能尚未公佈今天匯率，或自動更新未完成。');
-    w.style.display = msgs.length ? 'block' : 'none'; w.textContent = msgs.join(' ');
-    const P = info(p), Q = info(q), out = conv(a, p, q);
-    $('sym').textContent = P.s;
-    $('rTop').textContent = P.f + ' ' + P.n + ' ' + money(p, a) + ' 　→　 ' + Q.f + ' ' + Q.n;
-    $('rBig').textContent = money(q, out);
-    $('rRate').textContent = '1 ' + P.n + ' = ' + fmt(conv(1, p, q), 4) + ' ' + Q.n + (p !== 'HKD' && q !== 'HKD' && p !== q ? '（交叉計算，僅供參考）' : '');
-    $('tbl').innerHTML = avail().map(x =>
-      '<tr data-c="' + x.c + '" class="' + (x.c === q ? 'sel' : '') + (x.c === p ? ' pol' : '') + '"><td class="f">' + x.f + '</td><td>' + x.n +
-      (x.c === p ? '<span class="tag">保單貨幣</span>' : '') +
-      (x.c === q && x.c !== p ? '<span class="tag pay">繳付貨幣</span>' : '') +
-      '<div class="code">' + x.c + '</div></td><td class="a">' + money(x.c, conv(a, p, x.c)) + '</td></tr>').join('');
-  }
+      const p = $('pol').value, q = $('pay').value, a = amount();
+      if (!S.rates[p] || !S.rates[q] || (!S.date && S.source !== '手動')) {
+        $('status').textContent = '匯率未載入';
+        const w = $('warn');
+        w.style.display = 'block';
+        w.textContent = '無法載入匯率。請檢查網絡，按上方 🔄 更新，或使用「手動輸入匯率」後再計算。';
+        $('rBig').textContent = '—';
+        $('rTop').textContent = '';
+        $('rRate').textContent = '';
+        $('tbl').innerHTML = '<tr><td colspan="3" style="text-align:center;color:#6b7b8c;padding:18px">匯率資料尚未載入</td></tr>';
+        return;
+      }
+      const P = info(p), Q = info(q);
+      const label = S.source === '手動' ? '手動輸入' : S.source === '快取' ? '快取' : S.source === '內置' ? '內置' : '自動更新';
+      if (S.source === '手動' && !S.date) {
+        $('status').textContent = '手動輸入匯率';
+      } else {
+        $('status').textContent = '友邦匯率日期：' + S.date + '（' + label + '）' + (S.updated && S.source !== '手動' ? '　更新於 ' + S.updated.slice(11) : '');
+      }
+      const w = $('warn'), msgs = [];
+      if (S.source === '手動') msgs.push('⚠️ 正在使用手動輸入的匯率，請核對後才發給客戶。');
+      else if (S.source === '快取') msgs.push('⚠️ 自動更新失敗，正在使用上次成功的快取匯率（' + S.date + '）。請按 🔄 更新或手動核對。');
+      if (S.source !== '手動' && S.date !== hkToday()) {
+        const days = daysBetween(S.date, hkToday());
+        if (days > 1) msgs.push('⚠️ 匯率日期（' + S.date + '）已停用 ' + days + ' 天，請按 🔄 更新或手動輸入。');
+        else msgs.push('ℹ️ 匯率日期（' + S.date + '）不是今天（' + weekdayLabel(hkToday()) + '）；如友邦今日尚未公佈新匯率，會沿用前一日資料。');
+      }
+      w.style.display = msgs.length ? 'block' : 'none'; w.innerHTML = msgs.join('<br>');
+      const ok = a > 0, out = conv(a, p, q);
+      $('sym').textContent = P.s;
+      $('rTop').textContent = P.f + ' ' + P.n + ' ' + money(p, a) + ' 　→　 ' + Q.f + ' ' + Q.n;
+      $('rBig').textContent = ok ? money(q, out) : '—';
+      $('rRate').textContent = ok ? '1 ' + P.n + ' = ' + fmt(conv(1, p, q), 4) + ' ' + Q.n + (p !== 'HKD' && q !== 'HKD' && p !== q ? '（交叉計算，僅供參考）' : '') : '請輸入大於 0 的金額';
+      const amt = c => ok ? money(c, conv(a, p, c)) : '—';
+      $('tbl').innerHTML = CUR.map(x =>
+        '<tr data-c="' + x.c + '" tabindex="0" aria-label="設為繳付貨幣：' + x.f + ' ' + x.n + ' ' + x.c + '，' + amt(x.c) + '" class="' + (x.c === q ? 'sel' : '') + (x.c === p ? ' pol' : '') + '"><td class="f">' + x.f + '</td><td>' + x.n +
+        (x.c === p ? '<span class="tag">保單貨幣</span>' : '') +
+        (x.c === q && x.c !== p ? '<span class="tag pay">繳付貨幣</span>' : '') +
+        '<div class="code">' + x.c + '</div></td><td class="a">' + amt(x.c) + '</td></tr>').join('');
+    }
 
   function copyText(){
     const p = $('pol').value, q = $('pay').value, a = amount(), P = info(p), Q = info(q);
@@ -251,7 +338,7 @@
       '保單貨幣金額：' + P.f + ' ' + P.n + ' ' + money(p, a),
       '繳付貨幣金額：' + Q.f + ' ' + Q.n + ' ' + money(q, conv(a, p, q)),
       '匯率：1 ' + P.n + ' = ' + fmt(conv(1, p, q), 4) + ' ' + Q.n,
-      '匯率日期：' + S.date + '（友邦香港' + (S.source === '手動' ? '，手動輸入' : '') + '）',
+      '匯率日期：' + S.date + '（' + sourceLabel() + '）',
       '＊實際匯率以友邦收訖款項當日為準；金額不包括保費徵費。'
     ];
     const t = lines.join('\n');
@@ -302,7 +389,7 @@
       (p !== 'HKD' && q !== 'HKD' ? '（經港元交叉計算）' : '') + '</div>';
     return '' +
       '<div class="p-head"><div><div class="p-eyebrow">PREMIUM PAYMENT CURRENCY REFERENCE</div><div class="p-title">保費繳付貨幣對照表</div></div>' +
-      '<div class="p-date"><small>匯率日期</small><b>' + S.date + '</b><small>' + (manual ? '手動輸入匯率' : '友邦香港公佈匯率') + '</small></div></div>' +
+      '<div class="p-date"><small>匯率日期</small><b>' + S.date + '</b><small>' + sourceLabel() + '</small></div></div>' +
       '<div class="p-gold"></div>' +
       '<div class="p-body">' +
         '<div class="p-hero"><div class="l"><div class="p-lab">保單貨幣金額</div><div class="p-cur">' + P.n + ' ' + P.c +
@@ -310,7 +397,7 @@
         '<div class="p-sec">各繳付貨幣應繳金額</div>' +
         '<table class="p-tbl"><tr><th>代號</th><th>繳付貨幣</th><th class="r">匯率（1 單位兌港元）</th><th class="r">應繳金額</th></tr>' + rows + '</table>' +
         '<div class="p-notes"><b>備註</b>' +
-          '<div>1. 以上金額按' + (manual ? '手動輸入之匯率（日期 ' + S.date + '）' : '友邦香港於 ' + S.date + ' 公佈之匯率') + '計算，僅供參考。</div>' +
+          '<div>1. 以上金額按' + sourceLabel() + '（日期 ' + S.date + '）計算，僅供參考。</div>' +
           '<div>2. 實際匯率以友邦收訖款項當日之匯率為準，實際應繳金額或會有所不同。</div>' +
           '<div>3. 港元以外貨幣之間的金額，經港元匯率換算。</div>' +
           '<div>4. 以上金額並不包括保費徵費。</div></div>' +
@@ -319,7 +406,8 @@
   }
 
   async function exportPdf(){
-    if (!window.html2canvas || !window.jspdf) { toast('PDF 工具尚未載入，請檢查網絡後再試'); return; }
+      if (!S.date || !S.rates[$('pol').value]) { toast('匯率尚未載入，請先更新'); return; }
+      if (!window.html2canvas || !window.jspdf) { toast('PDF 工具尚未載入，請檢查網絡後再試'); return; }
     const p = $('pol').value, a = amount();
     if (!a) { toast('請先輸入金額'); return; }
     const btn = $('pdf'), old = btn.textContent;
@@ -343,7 +431,8 @@
 
   /* ===== Excel 匯出 ===== */
   async function exportXlsx(){
-    if (!window.ExcelJS) { toast('Excel 工具尚未載入，請檢查網絡後再試'); return; }
+      if (!S.date || !S.rates[$('pol').value]) { toast('匯率尚未載入，請先更新'); return; }
+      if (!window.ExcelJS) { toast('Excel 工具尚未載入，請檢查網絡後再試'); return; }
     const p = $('pol').value, a = amount(), P = info(p);
     if (!a) { toast('請先輸入金額'); return; }
     const NAVY = 'FF1F3A5F', GOLD = 'FFFBF0CC', GOLDL = 'FFC9A227', ZEBRA = 'FFF4F7FB', GREY = 'FF6B7B8C';
@@ -432,12 +521,26 @@
   $('pdf').addEventListener('click', () => exportPdf().catch(e => toast('匯出失敗：' + e.message)));
   $('xlsx').addEventListener('click', () => exportXlsx().catch(e => toast('匯出失敗：' + e.message)));
   $('tbl').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr) { $('pay').value = tr.dataset.c; render(); window.scrollTo({top:0, behavior:'smooth'}); } });
-  $('manual').addEventListener('input', e => {
-    const c = e.target.dataset.c, v = parseFloat(e.target.value);
-    if (c && v > 0) { S.rates[c] = v; S.source = '手動'; render(); }
-  });
-  $('reset').addEventListener('click', () => { load(); toast('已還原'); });
-  load();
+    $('tbl').addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const tr = e.target.closest('tr');
+      if (!tr) return;
+      e.preventDefault();
+      $('pay').value = tr.dataset.c; render(); window.scrollTo({top:0, behavior:'smooth'});
+    });
+    $('manual').addEventListener('input', e => {
+      const c = e.target.dataset.c, v = parseFloat(e.target.value);
+      if (c && v > 0) {
+        if (!manual) manual = {};
+        manual[c] = v;
+        S.rates[c] = v;
+        S.source = '手動';
+        render();
+      }
+    });
+    $('refresh').addEventListener('click', () => load());
+    $('reset').addEventListener('click', () => { manual = null; load(); toast('已還原'); });
+    load();
   </script>
   </body>
   </html>

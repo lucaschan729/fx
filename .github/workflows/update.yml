@@ -15,6 +15,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: 讀取友邦匯率
@@ -27,17 +28,32 @@ jobs:
           BROWSER_CODE = r'''
           import sys
           from playwright.sync_api import sync_playwright
+
+          url = sys.argv[1]
+          ua = sys.argv[2]
           with sync_playwright() as p:
-              b = p.chromium.launch()
-              pg = b.new_page(user_agent=sys.argv[2], locale='zh-HK')
-              pg.goto(sys.argv[1], wait_until='domcontentloaded', timeout=60000)
+              b = p.chromium.launch(args=['--no-sandbox'])
               try:
-                  pg.wait_for_selector('text=美元', timeout=30000)
-              except Exception:
-                  pass
-              pg.wait_for_timeout(5000)
-              sys.stdout.buffer.write(pg.inner_text('body').encode('utf-8'))
-              b.close()
+                  ctx = b.new_context(
+                      user_agent=ua,
+                      locale='zh-HK',
+                      timezone_id='Asia/Hong_Kong',
+                      extra_http_headers={'Accept-Language': 'zh-HK,zh;q=0.9'},
+                  )
+                  pg = ctx.new_page()
+                  pg.goto(url, wait_until='domcontentloaded', timeout=60000)
+                  # 等 13 個幣別與美元匯率都出現，不固定等 5 秒
+                  pg.wait_for_function(
+                      "() => { const t = document.body ? document.body.innerText : ''; "
+                      "return t.includes('美元') && t.includes('7.') "
+                      "&& ['澳元','人民幣','加拿大元','瑞士法郎','英鎊','披索','澳門幣','新台幣','新加坡元','紐西蘭元','歐羅','日圓'] "
+                      ".every(n => t.includes(n)); }",
+                      timeout=60000, polling=500,
+                  )
+                  pg.wait_for_timeout(800)
+                  sys.stdout.buffer.write(pg.inner_text('body').encode('utf-8'))
+              finally:
+                  b.close()
           '''
 
           def hk_now():
@@ -69,6 +85,16 @@ jobs:
               return re.sub(r'\s+', ' ', html.unescape(text))
 
           def find_date(s):
+              # 優先讀「日期：」之後的日期，避免抓到頁尾的年/月/日
+              m = re.search(r'日期\s*[:：]\s*(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4})', s)
+              if m:
+                  return pick_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+              m = re.search(r'日期\s*[:：]\s*(\d{4})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})', s)
+              if m:
+                  try:
+                      return datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                  except ValueError:
+                      return None
               m = re.search(r'(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4})', s)
               if m:
                   return pick_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
@@ -90,21 +116,33 @@ jobs:
                       break
               if anchor is None:
                   return None
-              seg = text[max(0, anchor - 300):anchor + 1500]
+              # 抓到匯率表前後，讓表格上方的日期也能被找到
+              seg = text[max(0, anchor - 2500):anchor + 2500]
               j = seg.find('以上外幣匯率')
-              if j > 0:
+              pos = anchor - max(0, anchor - 2500)
+              if j > pos:
                   seg = seg[:j]
-              d = find_date(seg) or find_date(text[max(0, anchor - 1500):anchor + 2000])
+              d = find_date(seg)
               if not d:
                   print('找到匯率但讀不到日期，附近文字：', seg[:600])
                   return None
               rates = {}
+              missing = []
               for name, code in CUR.items():
                   r = re.search(re.escape(name) + r'\s*(\d+(?:\.\d+)?)', seg)
                   if r and float(r.group(1)) > 0:
                       rates[code] = float(r.group(1))
-              if not (7 < rates.get('USD', 0) < 9) or len(rates) < 5:
-                  print('匯率數量不足：', rates)
+                  else:
+                      missing.append(code)
+              if missing:
+                  print('匯率數量不足，缺少：', missing)
+                  return None
+              if not (7 < rates['USD'] < 9):
+                  print('美元匯率異常：', rates['USD'])
+                  return None
+              today = hk_now().date()
+              if d < today - datetime.timedelta(days=7) or d > today + datetime.timedelta(days=1):
+                  print('匯率日期超出可接受範圍：', d, '今天：', today)
                   return None
               return {'date': d.strftime('%Y-%m-%d'), 'rates': rates}
 
@@ -123,13 +161,37 @@ jobs:
                   'Cache-Control': 'no-cache', 'Pragma': 'no-cache'})
               return urllib.request.urlopen(req, timeout=40).read().decode('utf-8', 'ignore')
 
-          def browser():
-              subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'playwright'], check=True)
-              subprocess.run([sys.executable, '-m', 'playwright', 'install', '--with-deps', 'chromium'], check=True, stdout=subprocess.DEVNULL)
-              r = subprocess.run([sys.executable, '-c', BROWSER_CODE, fresh_url(), UA], capture_output=True, timeout=240)
+          def looks_like_rates(text):
+              t = clean(text)
+              return all(name in t for name in CUR) and bool(re.search(r'美元\s*\d+(?:\.\d+)?', t))
+
+          def browser_once():
+              r = subprocess.run([sys.executable, '-c', BROWSER_CODE, fresh_url(), UA],
+                                 capture_output=True, timeout=300)
               if r.returncode != 0:
                   raise RuntimeError(r.stderr.decode('utf-8', 'ignore')[-1500:])
               return r.stdout.decode('utf-8', 'ignore')
+
+          def browser():
+              subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'playwright'], check=True)
+              subprocess.run([sys.executable, '-m', 'playwright', 'install', '--with-deps', 'chromium'],
+                             check=True, stdout=subprocess.DEVNULL)
+              last = ''
+              for attempt in range(1, 4):
+                  print('瀏覽器讀取第 %d 次' % attempt)
+                  try:
+                      raw = browser_once()
+                      if looks_like_rates(raw):
+                          return raw
+                      last = raw
+                      print('頁面還沒有完整匯率表，文字長度：', len(clean(raw)))
+                  except Exception as e:
+                      last = str(e)
+                      print('瀏覽器讀取失敗：', e)
+                  time.sleep(8)
+              print('瀏覽器三次嘗試都沒有取得完整匯率。')
+              diag('瀏覽器讀取', last)
+              raise RuntimeError('瀏覽器讀取失敗：三次嘗試都沒有取得完整匯率')
 
           print('執行時間（香港）：', hk_now().strftime('%Y-%m-%d %H:%M'))
           data = None
@@ -166,6 +228,24 @@ jobs:
               json.dump(data, open('rates.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
               print('已更新：', data)
           EOF
+      - name: 驗證 rates.json
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          required = {'HKD','USD','AUD','CNY','CAD','CHF','GBP','PHP','MOP','TWD','SGD','NZD','EUR','JPY'}
+          data = json.load(open('rates.json', encoding='utf-8'))
+          got = set(data.get('rates', {}))
+          missing = required - got
+          extra = got - required
+          if missing or extra:
+              print('幣別不符：缺少', missing, '多餘', extra)
+              sys.exit(1)
+          bad = [k for k, v in data['rates'].items() if not isinstance(v, (int, float)) or v <= 0]
+          if bad:
+              print('匯率值不正：', bad)
+              sys.exit(1)
+          print('rates.json OK:', data['date'], len(data['rates']), '個幣別')
+          PY
       - name: 儲存
         run: |
           git config user.name "github-actions"
